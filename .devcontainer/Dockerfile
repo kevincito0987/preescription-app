@@ -1,31 +1,49 @@
-FROM mcr.microsoft.com/devcontainers/javascript-node:20-bullseye
+# Imagen base ligera sobre Debian 12 Bookworm
+ARG BASE_IMAGE=mcr.microsoft.com/devcontainers/base:bookworm
+FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="prescription-app-dev" \
+      org.opencontainers.image.description="Entorno DevContainer Full-Stack JS (NestJS + Prisma + Next.js + PostgreSQL) con pnpm" \
+      org.opencontainers.image.version="2.0.0"
+
+ENV DEBIAN_FRONTEND=noninteractive
 
 USER root
 
-# Instalación de dependencias del SO y cliente de PostgreSQL
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git unzip zip curl postgresql-client libpq-dev \
-    docker.io sudo \
+# Dependencias base del sistema y cliente de PostgreSQL (sin Docker-in-Docker)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    unzip \
+    jq \
+    gnupg \
+    ca-certificates \
+    postgresql-client \
+    libpq-dev \
+    openssl \
  && apt-get clean \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Configuración de Docker Compose V2
-RUN curl -SL https://github.com/docker/compose/releases/download/v2.24.5/docker-compose-linux-x86_64 -o /usr/local/bin/docker-compose \
-    && chmod +x /usr/local/bin/docker-compose
+# Node.js LTS + pnpm como único gestor de paquetes
+RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends nodejs \
+ && npm install -g pnpm@latest \
+ && npm cache clean --force \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Agregar usuario vscode al grupo docker para el socket
-RUN if id -u vscode >/dev/null 2>&1; then \
-        usermod -aG docker vscode; \
-    else \
-        useradd -m -s /bin/bash -G docker vscode; \
-    fi
-# Instalación global de pnpm v9
-RUN corepack enable && corepack prepare pnpm@9.0.0 --activate
+# Directorios de trabajo y caché de pnpm / VS Code para el usuario 'vscode'
+RUN mkdir -p \
+      /workspaces \
+      /home/vscode/.vscode-server \
+      /home/vscode/.local/share/pnpm/store \
+ && chown -R vscode:vscode /workspaces /home/vscode
 
-# Directorio de trabajo
+ENV PNPM_HOME="/home/vscode/.local/share/pnpm" \
+    PATH="/home/vscode/.local/share/pnpm:${PATH}"
+
 WORKDIR /workspaces
-
-# Permisos
-RUN chown -R vscode:vscode /workspaces
 
 USER vscode

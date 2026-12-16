@@ -8,29 +8,29 @@
       "extensions": [
         "esbenp.prettier-vscode",
         "dbaeumer.vscode-eslint",
+        "prisma.prisma",
+        "bradlc.vscode-tailwindcss",
         "firsttris.vscode-jest-runner",
-        "vscjava.vscode-lombok", // Útil si usas decoradores complejos
         "vivaxy.vscode-conventional-commits",
-        "ckeditor.ckeditor-inspector",
-        "postman.postman-for-vscode",
-        "prisma.prisma" // Indispensable para tu DB
+        "eamodio.gitlens",
+        "cweijan.vscode-postgresql-client2"
       ],
       "settings": {
-        "terminal.integrated.shell.linux": "/bin/bash",
+        "terminal.integrated.defaultProfile.linux": "bash",
         "editor.formatOnSave": true,
         "editor.defaultFormatter": "esbenp.prettier-vscode",
+        "[prisma]": {
+          "editor.defaultFormatter": "Prisma.prisma"
+        },
         "files.exclude": {
           "**/node_modules": true,
-          "**/dist": true
+          "**/dist": true,
+          "**/.next": true
         }
       }
     }
   },
-  "forwardPorts": [
-    3000, // Next.js
-    3001, // NestJS API
-    5432 // PostgreSQL
-  ],
+  "forwardPorts": [3000, 3001, 5432],
   "portsAttributes": {
     "3000": {
       "label": "Frontend (Next.js)"
@@ -39,8 +39,9 @@
       "label": "Backend (NestJS)"
     },
     "5432": {
-      "label": "Database (Postgres)"
+      "label": "Database (PostgreSQL)"
     }
   },
-  "remoteUser": "root"
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": false
 }

@@ -4,28 +4,47 @@ services:
       context: .
       dockerfile: .devcontainer/Dockerfile
     container_name: prescription-app-dev
+    ports:
+      - "3000:3000"
+      - "3001:3001"
     volumes:
-      - .:/workspaces/prescription-app:cached
-      - /var/run/docker.sock:/var/run/docker.sock
-    working_dir: /workspaces
+      - .:/workspaces/preescription-app:cached
+      - vscode-server:/home/vscode/.vscode-server
+      - pnpm-store:/home/vscode/.local/share/pnpm/store
+    working_dir: /workspaces/prescription-app
     command: sleep infinity
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - TZ=UTC
+      - TZ=America/Bogota
+    user: vscode
+    security_opt:
+      - no-new-privileges:true
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 
   db:
     image: postgres:16-alpine
     container_name: prescription-db-pgsql
     restart: unless-stopped
+    ports:
+      - "5432:5432"
     environment:
       POSTGRES_DB: prescription_db
       POSTGRES_USER: dev_user
       POSTGRES_PASSWORD: dev_password
     volumes:
       - pgdata-prescription:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev_user -d prescription_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   pgdata-prescription:
+  vscode-server:
+  pnpm-store:
