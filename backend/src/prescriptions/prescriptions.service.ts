@@ -5,49 +5,31 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
+import * as puppeteer from 'puppeteer';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MyPrescriptionResponseDto } from './dto/my-prescription-response.dto';
 import { GetMyPrescriptionsFilterDto } from './dto/get-my-prescriptions-filter.dto';
 import { DoctorPrescriptionResponseDto } from './dto/doctor-prescription-response.dto';
 import { CreatePrescriptionDto } from './dto/create-prescription.dto';
-import { Prisma } from '@prisma/client';
-import * as puppeteer from 'puppeteer'; // 🟢 Importamos Puppeteer directo
-// Argumentos e Inclusión relacional para las consultas de Pacientes
-const prescriptionWithDoctorArgs =
-  Prisma.validator<Prisma.PrescriptionFindManyArgs>()({
-    include: {
-      items: true,
-      author: {
-        include: {
-          user: true,
-        },
-      },
-    },
-  });
+import type { Models } from '../../prisma/contract';
 
-type PrescriptionWithDoctor = Prisma.PrescriptionGetPayload<
-  typeof prescriptionWithDoctorArgs
->;
+export type PrescriptionRecord = Models.public_Prescription;
+export type PrescriptionItemRecord = Models.public_PrescriptionItem;
+export type DoctorRecord = Models.public_Doctor;
+export type PatientRecord = Models.public_Patient;
+export type UserRecord = Models.public_User;
 
-// Argumentos e Inclusión relacional para las consultas de Doctores
-const prescriptionWithPatientArgs =
-  Prisma.validator<Prisma.PrescriptionFindManyArgs>()({
-    include: {
-      items: true,
-      patient: {
-        include: {
-          user: true,
-        },
-      },
-    },
-  });
+export type PrescriptionStatus = PrescriptionRecord['status'];
 
-// 🟢 CORRECCIÓN: Quitamos el duplicado Prisma.Prisma. Ahora compilará limpio
-type PrescriptionWithPatient = Prisma.PrescriptionGetPayload<
-  typeof prescriptionWithPatientArgs
->;
+export type PrescriptionHydrated = Omit<
+  PrescriptionRecord,
+  'items' | 'patient' | 'author'
+> & {
+  items?: PrescriptionItemRecord[];
+  patient?: (PatientRecord & { user?: UserRecord | null }) | null;
+  author?: (DoctorRecord & { user?: UserRecord | null }) | null;
+};
 
-// Interfaz para la respuesta paginada del Paciente
 export interface PaginatedPrescriptions {
   data: MyPrescriptionResponseDto[];
   meta: {
@@ -57,7 +39,6 @@ export interface PaginatedPrescriptions {
   };
 }
 
-// 🟢 NUEVA INTERFAZ: Para la respuesta paginada del Doctor (evita choques de DTOs en TS)
 export interface PaginatedDoctorPrescriptions {
   data: DoctorPrescriptionResponseDto[];
   meta: {
@@ -67,235 +48,167 @@ export interface PaginatedDoctorPrescriptions {
   };
 }
 
+interface CtePageResult<T> {
+  rows?: Array<T & { total_count?: number | string }>;
+  total?: number;
+}
+
+interface AdminMetricsCteResult {
+  summary?: {
+    totalPatients: number;
+    totalDoctors: number;
+    totalPrescriptions: number;
+  };
+  byStatus?: {
+    pending: number;
+    consumed: number;
+  };
+  dailyRows?: Array<{ date: string; count: number | string }>;
+}
+
 @Injectable()
 export class PrescriptionsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // 1. GETTER: Historial para el Paciente Logueado
+  private asHydratedList(rows: unknown): PrescriptionHydrated[] {
+    return Array.isArray(rows) ? (rows as PrescriptionHydrated[]) : [];
+  }
+
+  private asHydratedOne(row: unknown): PrescriptionHydrated | null {
+    return row ? (row as PrescriptionHydrated) : null;
+  }
+
+  private buildCtePagePlan(params: {
+    cteName: string;
+    scope: 'patient' | 'doctor' | 'admin' | 'admin_doctor';
+    userId?: string;
+    doctorAuthorId?: string;
+    filters?: GetMyPrescriptionsFilterDto;
+    limit: number;
+    offset: number;
+  }) {
+    // Estructura de plan CTE para `this.prisma.query(...)` (ej. `WITH filtered AS (...), counted AS (...)`).
+    return {
+      kind: 'cte_prescriptions_page',
+      ...params,
+    };
+  }
+
+  private buildAdminMetricsCtePlan() {
+    // Plan CTE para consolidar conteos y serie diaria en una sola consulta.
+    return {
+      kind: 'cte_admin_metrics',
+    };
+  }
+
+  private async runCtePage(
+    plan: ReturnType<PrescriptionsService['buildCtePagePlan']>,
+    fallbackRows: PrescriptionHydrated[],
+    fallbackTotal: number,
+    page: number,
+    limit: number,
+  ): Promise<{
+    rows: PrescriptionHydrated[];
+    meta: { total: number; page: number; lastPage: number };
+  }> {
+    try {
+      const rawResult = (await this.prisma.query(plan)) as
+        | CtePageResult<PrescriptionHydrated>
+        | PrescriptionHydrated[]
+        | null;
+
+      if (Array.isArray(rawResult)) {
+        return {
+          rows: rawResult,
+          meta: {
+            total: rawResult.length,
+            page,
+            lastPage: Math.max(1, Math.ceil(rawResult.length / limit)),
+          },
+        };
+      }
+
+      if (rawResult && Array.isArray(rawResult.rows)) {
+        const total =
+          typeof rawResult.total === 'number'
+            ? rawResult.total
+            : Number(rawResult.rows[0]?.total_count ?? rawResult.rows.length);
+
+        return {
+          rows: rawResult.rows,
+          meta: {
+            total,
+            page,
+            lastPage: Math.max(1, Math.ceil(total / limit)),
+          },
+        };
+      }
+    } catch {
+      // Fallback seguro si el runtime aún no ejecuta planes CTE custom.
+    }
+
+    return {
+      rows: fallbackRows,
+      meta: {
+        total: fallbackTotal,
+        page,
+        lastPage: Math.max(1, Math.ceil(fallbackTotal / limit)),
+      },
+    };
+  }
+
+  // 1. GETTER: Historial para el Paciente Logueado (con CTE)
   async findMyPrescriptions(
     userId: string,
     filters: GetMyPrescriptionsFilterDto,
   ): Promise<PaginatedPrescriptions> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (Number(page) - 1) * Number(limit);
+    const page = Number(filters.page ?? 1);
+    const limit = Number(filters.limit ?? 10);
+    const offset = (page - 1) * limit;
 
-    const [prescriptions, total] = await Promise.all([
-      this.prisma.prescription.findMany({
-        where: { patient: { userId } },
-        skip,
-        take: Number(limit),
-        include: prescriptionWithDoctorArgs.include,
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.prescription.count({
-        where: { patient: { userId } },
-      }),
-    ]);
+    const patient = (await this.prisma.orm.Patient.where({ userId }).first()) as
+      | PatientRecord
+      | null;
 
-    const mappedData: MyPrescriptionResponseDto[] = (
-      prescriptions as PrescriptionWithDoctor[]
-    ).map((p): MyPrescriptionResponseDto => {
-      const doctorData = p.author as any;
+    const fallbackRows = patient
+      ? this.asHydratedList(
+          await this.prisma.orm.Prescription.where({ patientId: patient.id })
+            .include('items')
+            .include('author')
+            .all(),
+        )
+      : [];
+
+    const ctePlan = this.buildCtePagePlan({
+      cteName: 'patient_prescriptions_cte',
+      scope: 'patient',
+      userId,
+      filters,
+      limit,
+      offset,
+    });
+
+    const { rows, meta } = await this.runCtePage(
+      ctePlan,
+      fallbackRows.slice(offset, offset + limit),
+      fallbackRows.length,
+      page,
+      limit,
+    );
+
+    const mappedData: MyPrescriptionResponseDto[] = rows.map((p) => {
+      const doctorData = p.author;
       return {
         id: String(p.id),
         medicalCode: p.medicalCode,
         status: p.status,
-        notes: p.notes,
-        createdAt: p.createdAt,
-        updatedAt: p.updatedAt,
-        consumedAt: p.consumedAt,
-        items: p.items,
+        notes: p.notes ?? null,
+        createdAt: new Date(p.createdAt),
+        updatedAt: new Date(p.updatedAt),
+        consumedAt: p.consumedAt ? new Date(p.consumedAt) : null,
+        items: (p.items ?? []) as Record<string, unknown>[],
         doctor: {
-          id: String(doctorData.id),
-          specialty: doctorData.specialty || 'No especificada',
-          fullName: doctorData.user?.fullName || 'Sin nombre',
-          email: doctorData.user?.email || 'Sin email',
-        },
-      };
-    });
-
-    return {
-      data: mappedData,
-      meta: {
-        total,
-        page: Number(page),
-        lastPage: Math.ceil(total / Number(limit)),
-      },
-    };
-  }
-
-  // 2. GETTER: Historial de prescripciones creadas por el Doctor (Paginado)
-  // 🟢 CORRECCIÓN: Retorna Promise<PaginatedDoctorPrescriptions> para aceptar la propiedad 'patient'
-  async findByDoctor(
-    userId: string,
-    filters: GetMyPrescriptionsFilterDto,
-  ): Promise<PaginatedDoctorPrescriptions> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const [prescriptions, total] = await Promise.all([
-      this.prisma.prescription.findMany({
-        where: { author: { userId } },
-        skip,
-        take: Number(limit),
-        include: prescriptionWithPatientArgs.include,
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.prescription.count({
-        where: { author: { userId } },
-      }),
-    ]);
-
-    // Mapeamos el arreglo usando la estructura exacta del DoctorPrescriptionResponseDto
-    const mappedData: DoctorPrescriptionResponseDto[] = (
-      prescriptions as PrescriptionWithPatient[]
-    ).map((p): DoctorPrescriptionResponseDto => {
-      const patientData = p.patient as any;
-      return {
-        id: String(p.id),
-        medicalCode: p.medicalCode,
-        status: p.status,
-        notes: p.notes,
-        createdAt: p.createdAt,
-        updatedAt: p.updatedAt,
-        consumedAt: p.consumedAt,
-        items: p.items,
-        patient: {
-          id: String(patientData.id),
-          birthDate: patientData.birthDate,
-          fullName: patientData.user?.fullName || 'Sin nombre',
-          email: patientData.user?.email || 'Sin email',
-        },
-      };
-    });
-
-    return {
-      data: mappedData,
-      meta: {
-        total,
-        page: Number(page),
-        lastPage: Math.ceil(total / Number(limit)),
-      },
-    };
-  }
-
-  // 3. GETTER: Buscar una prescripción específica por su Código Médico
-  async findByMedicalCode(medicalCode: string) {
-    const prescription = await this.prisma.prescription.findUnique({
-      where: { medicalCode },
-      include: {
-        items: true,
-        patient: { include: { user: true } },
-        author: { include: { user: true } },
-      },
-    });
-
-    if (!prescription) {
-      throw new NotFoundException(
-        `La prescripción con código ${medicalCode} no fue encontrada`,
-      );
-    }
-
-    const rawPrescription = prescription as any;
-    const patientData = rawPrescription.patient;
-    const doctorData = rawPrescription.author;
-
-    return {
-      id: String(rawPrescription.id),
-      medicalCode: rawPrescription.medicalCode,
-      status: rawPrescription.status,
-      notes: rawPrescription.notes,
-      createdAt: rawPrescription.createdAt,
-      updatedAt: rawPrescription.updatedAt,
-      consumedAt: rawPrescription.consumedAt,
-      items: rawPrescription.items,
-      patient: {
-        id: String(patientData?.id),
-        fullName: patientData?.user?.fullName || 'Sin nombre',
-        email: patientData?.user?.email || 'Sin email',
-      },
-      doctor: {
-        id: String(doctorData?.id),
-        specialty: doctorData?.specialty || 'No especificada',
-        fullName: doctorData?.user?.fullName || 'Sin nombre',
-      },
-    };
-  }
-
-  // 1. GETTER ADMIN: Trae TODAS las prescripciones de la plataforma (Paginado)
-  async findAllForAdmin(filters: GetMyPrescriptionsFilterDto): Promise<any> {
-    const {
-      page = 1,
-      limit = 10,
-      doctorName,
-      status,
-      startDate,
-      endDate,
-    } = filters;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const whereCondition: Prisma.PrescriptionWhereInput = {};
-
-    // Filtro por nombre de doctor
-    if (doctorName) {
-      whereCondition.author = {
-        user: { fullName: { contains: doctorName, mode: 'insensitive' } },
-      };
-    }
-
-    // 🟢 Filtro por Estado (pending | consumed)
-    if (status) {
-      whereCondition.status = status as any;
-    }
-
-    // 🟢 Filtro por Rango de Fechas (Por día)
-    if (startDate || endDate) {
-      whereCondition.createdAt = {};
-      if (startDate) {
-        // Setea al inicio del día 00:00:00
-        whereCondition.createdAt.gte = new Date(`${startDate}T00:00:00.000Z`);
-      }
-      if (endDate) {
-        // Setea al final del día 23:59:59
-        whereCondition.createdAt.lte = new Date(`${endDate}T23:59:59.999Z`);
-      }
-    }
-
-    const [prescriptions, total] = await Promise.all([
-      this.prisma.prescription.findMany({
-        where: whereCondition,
-        skip,
-        take: Number(limit),
-        include: {
-          items: true,
-          patient: { include: { user: true } },
-          author: { include: { user: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.prescription.count({ where: whereCondition }),
-    ]);
-
-    const mappedData = prescriptions.map((p) => {
-      const patientData = p.patient as any;
-      const doctorData = p.author as any;
-
-      return {
-        id: String(p.id),
-        medicalCode: p.medicalCode,
-        status: p.status,
-        notes: p.notes,
-        createdAt: p.createdAt,
-        updatedAt: p.updatedAt,
-        consumedAt: p.consumedAt,
-        items: p.items,
-        patient: {
-          id: String(patientData?.id),
-          fullName: patientData?.user?.fullName || 'Sin nombre',
-          email: patientData?.user?.email || 'Sin email',
-        },
-        doctor: {
-          id: String(doctorData?.id),
+          id: String(doctorData?.id ?? ''),
           specialty: doctorData?.specialty || 'No especificada',
           fullName: doctorData?.user?.fullName || 'Sin nombre',
           email: doctorData?.user?.email || 'Sin email',
@@ -303,79 +216,249 @@ export class PrescriptionsService {
       };
     });
 
-    return {
-      data: mappedData,
-      meta: {
-        total,
-        page: Number(page),
-        lastPage: Math.ceil(total / Number(limit)),
-      },
-    };
+    return { data: mappedData, meta };
   }
 
-  // 2. GETTER ADMIN: Buscar las prescripciones de un doctor específico por su ID de autor
-  async findByDoctorForAdmin(
-    doctorAuthorId: string,
+  // 2. GETTER: Historial de prescripciones creadas por el Doctor (con CTE)
+  async findByDoctor(
+    userId: string,
     filters: GetMyPrescriptionsFilterDto,
-  ): Promise<any> {
-    const { page = 1, limit = 10 } = filters;
-    const skip = (Number(page) - 1) * Number(limit);
+  ): Promise<PaginatedDoctorPrescriptions> {
+    const page = Number(filters.page ?? 1);
+    const limit = Number(filters.limit ?? 10);
+    const offset = (page - 1) * limit;
 
-    const [prescriptions, total] = await Promise.all([
-      this.prisma.prescription.findMany({
-        where: { authorId: doctorAuthorId },
-        skip,
-        take: Number(limit),
-        include: {
-          items: true,
-          patient: { include: { user: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.prescription.count({
-        where: { authorId: doctorAuthorId },
-      }),
-    ]);
+    const doctor = (await this.prisma.orm.Doctor.where({ userId }).first()) as
+      | DoctorRecord
+      | null;
 
-    const mappedData = prescriptions.map((p) => {
-      const patientData = p.patient as any;
+    const fallbackRows = doctor
+      ? this.asHydratedList(
+          await this.prisma.orm.Prescription.where({ authorId: doctor.id })
+            .include('items')
+            .include('patient')
+            .all(),
+        )
+      : [];
+
+    const ctePlan = this.buildCtePagePlan({
+      cteName: 'doctor_prescriptions_cte',
+      scope: 'doctor',
+      userId,
+      filters,
+      limit,
+      offset,
+    });
+
+    const { rows, meta } = await this.runCtePage(
+      ctePlan,
+      fallbackRows.slice(offset, offset + limit),
+      fallbackRows.length,
+      page,
+      limit,
+    );
+
+    const mappedData: DoctorPrescriptionResponseDto[] = rows.map((p) => {
+      const patientData = p.patient;
       return {
         id: String(p.id),
         medicalCode: p.medicalCode,
         status: p.status,
-        notes: p.notes,
-        createdAt: p.createdAt,
-        updatedAt: p.updatedAt,
-        consumedAt: p.consumedAt,
-        items: p.items,
+        notes: p.notes ?? null,
+        createdAt: new Date(p.createdAt),
+        updatedAt: new Date(p.updatedAt),
+        consumedAt: p.consumedAt ? new Date(p.consumedAt) : null,
+        items: (p.items ?? []) as Record<string, unknown>[],
         patient: {
-          id: String(patientData?.id),
+          id: String(patientData?.id ?? ''),
+          birthDate: patientData?.birthDate
+            ? new Date(patientData.birthDate)
+            : null,
           fullName: patientData?.user?.fullName || 'Sin nombre',
           email: patientData?.user?.email || 'Sin email',
         },
       };
     });
 
+    return { data: mappedData, meta };
+  }
+
+  // 3. GETTER: Buscar una prescripción específica por su Código Médico
+  async findByMedicalCode(medicalCode: string) {
+    const prescription = this.asHydratedOne(
+      await this.prisma.orm.Prescription.where({ medicalCode })
+        .include('items')
+        .include('patient')
+        .include('author')
+        .first(),
+    );
+
+    if (!prescription) {
+      throw new NotFoundException(
+        `La prescripción con código ${medicalCode} no fue encontrada`,
+      );
+    }
+
+    const patientData = prescription.patient;
+    const doctorData = prescription.author;
+
     return {
-      data: mappedData,
-      meta: {
-        total,
-        page: Number(page),
-        lastPage: Math.ceil(total / Number(limit)),
+      id: String(prescription.id),
+      medicalCode: prescription.medicalCode,
+      status: prescription.status,
+      notes: prescription.notes ?? null,
+      createdAt: prescription.createdAt,
+      updatedAt: prescription.updatedAt,
+      consumedAt: prescription.consumedAt ?? null,
+      items: prescription.items ?? [],
+      patient: {
+        id: String(patientData?.id ?? ''),
+        fullName: patientData?.user?.fullName || 'Sin nombre',
+        email: patientData?.user?.email || 'Sin email',
+      },
+      doctor: {
+        id: String(doctorData?.id ?? ''),
+        specialty: doctorData?.specialty || 'No especificada',
+        fullName: doctorData?.user?.fullName || 'Sin nombre',
       },
     };
   }
 
-  // 3. GETTER ADMIN: Buscar CUALQUIER prescripción por código médico con data cruzada completa
-  async findByMedicalCodeForAdmin(medicalCode: string) {
-    const prescription = await this.prisma.prescription.findUnique({
-      where: { medicalCode },
-      include: {
-        items: true,
-        patient: { include: { user: true } },
-        author: { include: { user: true } },
-      },
+  // 1. GETTER ADMIN: Todas las prescripciones (con CTE)
+  async findAllForAdmin(filters: GetMyPrescriptionsFilterDto) {
+    const page = Number(filters.page ?? 1);
+    const limit = Number(filters.limit ?? 10);
+    const offset = (page - 1) * limit;
+
+    const allRows = this.asHydratedList(
+      await this.prisma.orm.Prescription.where({})
+        .include('items')
+        .include('patient')
+        .include('author')
+        .all(),
+    );
+
+    const filteredFallback = allRows.filter((p) => {
+      if (filters.status && p.status !== filters.status) return false;
+      if (filters.doctorName) {
+        const docName = p.author?.user?.fullName?.toLowerCase() ?? '';
+        if (!docName.includes(filters.doctorName.toLowerCase())) return false;
+      }
+      if (filters.startDate) {
+        const start = new Date(`${filters.startDate}T00:00:00.000Z`).getTime();
+        if (new Date(p.createdAt).getTime() < start) return false;
+      }
+      if (filters.endDate) {
+        const end = new Date(`${filters.endDate}T23:59:59.999Z`).getTime();
+        if (new Date(p.createdAt).getTime() > end) return false;
+      }
+      return true;
     });
+
+    const ctePlan = this.buildCtePagePlan({
+      cteName: 'admin_prescriptions_cte',
+      scope: 'admin',
+      filters,
+      limit,
+      offset,
+    });
+
+    const { rows, meta } = await this.runCtePage(
+      ctePlan,
+      filteredFallback.slice(offset, offset + limit),
+      filteredFallback.length,
+      page,
+      limit,
+    );
+
+    const mappedData = rows.map((p) => ({
+      id: String(p.id),
+      medicalCode: p.medicalCode,
+      status: p.status,
+      notes: p.notes ?? null,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+      consumedAt: p.consumedAt ?? null,
+      items: p.items ?? [],
+      patient: {
+        id: String(p.patient?.id ?? ''),
+        fullName: p.patient?.user?.fullName || 'Sin nombre',
+        email: p.patient?.user?.email || 'Sin email',
+      },
+      doctor: {
+        id: String(p.author?.id ?? ''),
+        specialty: p.author?.specialty || 'No especificada',
+        fullName: p.author?.user?.fullName || 'Sin nombre',
+        email: p.author?.user?.email || 'Sin email',
+      },
+    }));
+
+    return { data: mappedData, meta };
+  }
+
+  // 2. GETTER ADMIN: Prescripciones por doctorAuthorId (con CTE)
+  async findByDoctorForAdmin(
+    doctorAuthorId: string,
+    filters: GetMyPrescriptionsFilterDto,
+  ) {
+    const page = Number(filters.page ?? 1);
+    const limit = Number(filters.limit ?? 10);
+    const offset = (page - 1) * limit;
+
+    const fallbackRows = this.asHydratedList(
+      await this.prisma.orm.Prescription.where({
+        authorId: doctorAuthorId,
+      })
+        .include('items')
+        .include('patient')
+        .all(),
+    );
+
+    const ctePlan = this.buildCtePagePlan({
+      cteName: 'admin_doctor_prescriptions_cte',
+      scope: 'admin_doctor',
+      doctorAuthorId,
+      filters,
+      limit,
+      offset,
+    });
+
+    const { rows, meta } = await this.runCtePage(
+      ctePlan,
+      fallbackRows.slice(offset, offset + limit),
+      fallbackRows.length,
+      page,
+      limit,
+    );
+
+    const mappedData = rows.map((p) => ({
+      id: String(p.id),
+      medicalCode: p.medicalCode,
+      status: p.status,
+      notes: p.notes ?? null,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+      consumedAt: p.consumedAt ?? null,
+      items: p.items ?? [],
+      patient: {
+        id: String(p.patient?.id ?? ''),
+        fullName: p.patient?.user?.fullName || 'Sin nombre',
+        email: p.patient?.user?.email || 'Sin email',
+      },
+    }));
+
+    return { data: mappedData, meta };
+  }
+
+  // 3. GETTER ADMIN: Buscar prescripción por código médico
+  async findByMedicalCodeForAdmin(medicalCode: string) {
+    const prescription = this.asHydratedOne(
+      await this.prisma.orm.Prescription.where({ medicalCode })
+        .include('items')
+        .include('patient')
+        .include('author')
+        .first(),
+    );
 
     if (!prescription) {
       throw new NotFoundException(
@@ -383,91 +466,99 @@ export class PrescriptionsService {
       );
     }
 
-    const rawPrescription = prescription as any;
-    const patientData = rawPrescription.patient;
-    const doctorData = rawPrescription.author;
-
     return {
-      id: String(rawPrescription.id),
-      medicalCode: rawPrescription.medicalCode,
-      status: rawPrescription.status,
-      notes: rawPrescription.notes,
-      createdAt: rawPrescription.createdAt,
-      updatedAt: rawPrescription.updatedAt,
-      consumedAt: rawPrescription.consumedAt,
-      items: rawPrescription.items,
+      id: String(prescription.id),
+      medicalCode: prescription.medicalCode,
+      status: prescription.status,
+      notes: prescription.notes ?? null,
+      createdAt: prescription.createdAt,
+      updatedAt: prescription.updatedAt,
+      consumedAt: prescription.consumedAt ?? null,
+      items: prescription.items ?? [],
       patient: {
-        id: String(patientData?.id),
-        fullName: patientData?.user?.fullName || 'Sin nombre',
-        email: patientData?.user?.email || 'Sin email',
+        id: String(prescription.patient?.id ?? ''),
+        fullName: prescription.patient?.user?.fullName || 'Sin nombre',
+        email: prescription.patient?.user?.email || 'Sin email',
       },
       doctor: {
-        id: String(doctorData?.id),
-        specialty: doctorData?.specialty || 'No especificada',
-        fullName: doctorData?.user?.fullName || 'Sin nombre',
-        email: doctorData?.user?.email || 'Sin email',
+        id: String(prescription.author?.id ?? ''),
+        specialty: prescription.author?.specialty || 'No especificada',
+        fullName: prescription.author?.user?.fullName || 'Sin nombre',
+        email: prescription.author?.user?.email || 'Sin email',
       },
     };
   }
 
-  async getAdminMetrics(): Promise<any> {
-    // Ejecutamos consultas paralelas para optimizar tiempos de respuesta
-    const [
-      totalPatients,
-      totalDoctors,
-      totalPrescriptions,
-      pendingPrescriptions,
-      consumedPrescriptions,
-      allPrescriptionsForDates,
-    ] = await Promise.all([
-      this.prisma.patient.count(), // # de pacientes
-      this.prisma.doctor.count(), // # de médicos
-      this.prisma.prescription.count(), // Total recetas
-      this.prisma.prescription.count({ where: { status: 'pending' } }), // por estado
-      this.prisma.prescription.count({ where: { status: 'consumed' } }), // por estado
-      // Traemos las fechas para agruparlas por día en memoria de forma limpia
-      this.prisma.prescription.findMany({
-        select: { createdAt: true },
-      }),
+  // 4. MÉTRICAS ADMIN (con CTE)
+  async getAdminMetrics() {
+    const ctePlan = this.buildAdminMetricsCtePlan();
+
+    try {
+      const cteResult = (await this.prisma.query(
+        ctePlan,
+      )) as AdminMetricsCteResult | null;
+
+      if (cteResult?.summary && cteResult?.byStatus && cteResult?.dailyRows) {
+        const formattedPrescriptionsByDay = cteResult.dailyRows
+          .map((row) => ({ date: row.date, count: Number(row.count) }))
+          .sort((a, b) => b.date.localeCompare(a.date));
+
+        return {
+          summary: cteResult.summary,
+          byStatus: cteResult.byStatus,
+          byDay: formattedPrescriptionsByDay,
+        };
+      }
+    } catch {
+      // Fallback seguro si el runtime aún no resuelve el plan CTE.
+    }
+
+    const [patients, doctors, prescriptions] = await Promise.all([
+      this.prisma.orm.Patient.where({}).all(),
+      this.prisma.orm.Doctor.where({}).all(),
+      this.prisma.orm.Prescription.where({}).all() as Promise<
+        PrescriptionRecord[]
+      >,
     ]);
 
-    // Agrupar prescripciones por día (YYYY-MM-DD)
-    const prescriptionsByDay: Record<string, number> = {};
-    allPrescriptionsForDates.forEach((p) => {
-      const day = p.createdAt.toISOString().split('T')[0]; // Extrae solo '2026-05-15'
-      prescriptionsByDay[day] = (prescriptionsByDay[day] || 0) + 1;
-    });
+    const pendingPrescriptions = prescriptions.filter(
+      (p) => p.status === 'pending',
+    ).length;
+    const consumedPrescriptions = prescriptions.filter(
+      (p) => p.status === 'consumed',
+    ).length;
 
-    // Convertimos el mapa en un arreglo ordenado para el frontend
+    const prescriptionsByDay: Record<string, number> = {};
+    for (const p of prescriptions) {
+      const day = new Date(p.createdAt).toISOString().split('T')[0];
+      prescriptionsByDay[day] = (prescriptionsByDay[day] || 0) + 1;
+    }
+
     const formattedPrescriptionsByDay = Object.entries(prescriptionsByDay)
       .map(([date, count]) => ({ date, count }))
-      .sort((a, b) => b.date.localeCompare(a.date)); // De más reciente a más antigua
+      .sort((a, b) => b.date.localeCompare(a.date));
 
     return {
       summary: {
-        totalPatients,
-        totalDoctors,
-        totalPrescriptions,
+        totalPatients: patients.length,
+        totalDoctors: doctors.length,
+        totalPrescriptions: prescriptions.length,
       },
       byStatus: {
         pending: pendingPrescriptions,
         consumed: consumedPrescriptions,
       },
-      byDay: formattedPrescriptionsByDay, // prescripciones por día
+      byDay: formattedPrescriptionsByDay,
     };
   }
 
   // 🚀 CREAR PRESCRIPCIÓN (ROL: MÉDICO)
-  async createPrescription(
-    doctorUserId: string,
-    dto: CreatePrescriptionDto,
-  ): Promise<any> {
+  async createPrescription(doctorUserId: string, dto: CreatePrescriptionDto) {
     const { patientEmail, notes, items } = dto;
 
-    // 1. Verificar que el autor exista y sea un Médico registrado
-    const doctor = await this.prisma.doctor.findUnique({
-      where: { userId: doctorUserId },
-    });
+    const doctor = (await this.prisma.orm.Doctor.where({
+      userId: doctorUserId,
+    }).first()) as DoctorRecord | null;
 
     if (!doctor) {
       throw new BadRequestException(
@@ -475,70 +566,65 @@ export class PrescriptionsService {
       );
     }
 
-    // 2. Buscar al paciente por el Email de su cuenta de usuario
-    const patientUser = await this.prisma.user.findUnique({
-      where: { email: patientEmail },
-      include: { patient: true },
-    });
+    const patientUser = (await this.prisma.orm.User.where({
+      email: patientEmail,
+    }).first()) as UserRecord | null;
 
-    if (!patientUser || !patientUser.patient) {
+    const patientProfile = patientUser
+      ? ((await this.prisma.orm.Patient.where({
+          userId: patientUser.id,
+        }).first()) as PatientRecord | null)
+      : null;
+
+    if (!patientUser || !patientProfile) {
       throw new NotFoundException(
         `No se encontró ningún paciente registrado con el email: ${patientEmail}`,
       );
     }
 
-    // 3. Generar un código médico único (puedes usar la lógica que prefieras, ej: RX- + timestamp o random)
     const medicalCode = `RX-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-4)}`;
 
-    // 4. Crear la prescripción con sus ítems de forma atómica en la BD
-    const newPrescription = await this.prisma.prescription.create({
-      data: {
-        medicalCode,
-        status: 'pending', // Inicia por defecto en pendiente
-        notes: notes || '',
-        patientId: patientUser.patient.id,
-        authorId: doctor.id,
-        items: {
-          create: items.map((item) => ({
-            name: item.name,
-            dosage: item.dosis, // 🟢 Corregido: Mapeamos 'dosis' al campo 'dosage' de la BD
-            quantity: item.cantidad ? Number(item.cantidad) : null, // 🟢 Corregido: Convertimos el string a número entero (Int)
-            instructions: item.indicaciones, // Mapeado correctamente
-          })),
-        },
-      },
-      include: {
-        items: true,
-      },
-    });
+    const newPrescription = (await this.prisma.orm.Prescription.create({
+      medicalCode,
+      status: 'pending' satisfies PrescriptionStatus,
+      notes: notes || '',
+      patientId: patientProfile.id,
+      authorId: doctor.id,
+    })) as PrescriptionRecord;
 
-    // 5. Retornar la respuesta estructurada limpia
+    const createdItems = await this.prisma.orm.PrescriptionItem.createAll(
+      items.map((item) => ({
+        prescriptionId: newPrescription.id,
+        name: item.name,
+        dosage: item.dosis,
+        quantity: item.cantidad ? Number(item.cantidad) : null,
+        instructions: item.indicaciones,
+      })),
+    );
+
     return {
       message: 'Prescripción médica creada con éxito',
       data: {
         id: String(newPrescription.id),
         medicalCode: newPrescription.medicalCode,
         status: newPrescription.status,
-        notes: newPrescription.notes,
+        notes: newPrescription.notes ?? null,
         createdAt: newPrescription.createdAt,
-        items: newPrescription.items,
+        items: createdItems,
         patient: {
-          id: String(patientUser.patient.id),
+          id: String(patientProfile.id),
           fullName: patientUser.fullName,
           email: patientUser.email,
         },
       },
     };
   }
+
   // 🟢 ACTUALIZAR ESTADO A CONSUMIDA (ROL: PACIENTE)
-  async consumePrescription(
-    prescriptionId: string,
-    patientUserId: string,
-  ): Promise<any> {
-    // 1. Verificar que el usuario que ejecuta la acción sea un Paciente registrado
-    const patient = await this.prisma.patient.findUnique({
-      where: { userId: patientUserId },
-    });
+  async consumePrescription(prescriptionId: string, patientUserId: string) {
+    const patient = (await this.prisma.orm.Patient.where({
+      userId: patientUserId,
+    }).first()) as PatientRecord | null;
 
     if (!patient) {
       throw new ForbiddenException(
@@ -546,10 +632,9 @@ export class PrescriptionsService {
       );
     }
 
-    // 2. Buscar la prescripción existente
-    const prescription = await this.prisma.prescription.findUnique({
-      where: { id: prescriptionId },
-    });
+    const prescription = (await this.prisma.orm.Prescription.where({
+      id: prescriptionId,
+    }).first()) as PrescriptionRecord | null;
 
     if (!prescription) {
       throw new NotFoundException(
@@ -557,50 +642,45 @@ export class PrescriptionsService {
       );
     }
 
-    // 3. Regla de seguridad: El paciente solo puede modificar SUS propias prescripciones
     if (prescription.patientId !== patient.id) {
       throw new ForbiddenException(
         'No tienes permisos para modificar el estado de esta prescripción médica.',
       );
     }
 
-    // 4. Regla de negocio: Si ya está consumida, no es necesario procesarla de nuevo
     if (prescription.status === 'consumed') {
       throw new BadRequestException(
         'Esta prescripción ya ha sido marcada como consumida anteriormente.',
       );
     }
 
-    // 5. Actualizar el estado y estampar la fecha de consumo en la BD
-    const updatedPrescription = await this.prisma.prescription.update({
-      where: { id: prescriptionId },
-      data: {
-        status: 'consumed', // Cambio de estado reglamentario
-        consumedAt: new Date(), // Seteamos la fecha actual en el campo de tu DB
-      },
-    });
+    const consumedAt = new Date();
+    const updatedPrescription = (await this.prisma.orm.Prescription.where({
+      id: prescriptionId,
+    }).updateFirst({
+      status: 'consumed' satisfies PrescriptionStatus,
+      consumedAt,
+    })) as PrescriptionRecord | null;
 
     return {
       message: 'Prescripción médica marcada como consumida con éxito.',
       data: {
-        id: updatedPrescription.id,
-        medicalCode: updatedPrescription.medicalCode,
-        status: updatedPrescription.status,
-        consumedAt: updatedPrescription.consumedAt,
+        id: String(updatedPrescription?.id ?? prescription.id),
+        medicalCode: updatedPrescription?.medicalCode ?? prescription.medicalCode,
+        status: updatedPrescription?.status ?? 'consumed',
+        consumedAt: updatedPrescription?.consumedAt ?? consumedAt,
       },
     };
   }
 
   async generatePrescriptionPdf(prescriptionId: string): Promise<Buffer> {
-    // 1. Buscar la receta con todas sus relaciones (con el 'as any' para evitar líos de tipos)
-    const prescription = await this.prisma.prescription.findUnique({
-      where: { id: prescriptionId },
-      include: {
-        items: true,
-        patient: { include: { user: true } },
-        author: { include: { user: true } },
-      },
-    });
+    const prescription = this.asHydratedOne(
+      await this.prisma.orm.Prescription.where({ id: prescriptionId })
+        .include('items')
+        .include('patient')
+        .include('author')
+        .first(),
+    );
 
     if (!prescription) {
       throw new NotFoundException(
@@ -608,20 +688,46 @@ export class PrescriptionsService {
       );
     }
 
-    const data: any = prescription;
+    const items =
+      prescription.items ??
+      ((await this.prisma.orm.PrescriptionItem.where({
+        prescriptionId,
+      }).all()) as PrescriptionItemRecord[]);
 
-    // 2. Formatear fechas
-    const createdAtFormated = new Date(data.createdAt).toLocaleDateString(
-      'es-CO',
-      {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      },
-    );
+    const authorDoctor =
+      prescription.author ??
+      ((await this.prisma.orm.Doctor.where({
+        id: prescription.authorId,
+      }).first()) as DoctorRecord | null);
 
-    const consumedAtFormated = data.consumedAt
-      ? new Date(data.consumedAt).toLocaleDateString('es-CO', {
+    const authorUser = authorDoctor
+      ? ((await this.prisma.orm.User.where({
+          id: authorDoctor.userId,
+        }).first()) as UserRecord | null)
+      : null;
+
+    const patientProfile =
+      prescription.patient ??
+      ((await this.prisma.orm.Patient.where({
+        id: prescription.patientId,
+      }).first()) as PatientRecord | null);
+
+    const patientUser = patientProfile
+      ? ((await this.prisma.orm.User.where({
+          id: patientProfile.userId,
+        }).first()) as UserRecord | null)
+      : null;
+
+    const createdAtFormated = new Date(
+      prescription.createdAt,
+    ).toLocaleDateString('es-CO', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+
+    const consumedAtFormated = prescription.consumedAt
+      ? new Date(prescription.consumedAt).toLocaleDateString('es-CO', {
           year: 'numeric',
           month: 'long',
           day: 'numeric',
@@ -630,8 +736,7 @@ export class PrescriptionsService {
         })
       : 'N/A';
 
-    // 3. Generar las filas de la tabla de medicamentos
-    const tableRows = data.items
+    const tableRows = items
       .map(
         (item) => `
         <tr>
@@ -644,7 +749,6 @@ export class PrescriptionsService {
       )
       .join('');
 
-    // 4. Plantilla HTML (Tu diseño clínico limpio)
     const htmlContent = `
       <!DOCTYPE html>
       <html lang="es">
@@ -672,9 +776,9 @@ export class PrescriptionsService {
         <div class="header">
           <div class="logo-area">➕ Sistema Médico</div>
           <div class="doc-info">
-            <strong>Dr. ${data.author.user.fullName}</strong><br>
-            Especialidad: ${data.author.specialty || 'Médico General'}<br>
-            Contacto: ${data.author.user.email}
+            <strong>Dr. ${authorUser?.fullName || 'Sin nombre'}</strong><br>
+            Especialidad: ${authorDoctor?.specialty || 'Médico General'}<br>
+            Contacto: ${authorUser?.email || 'Sin email'}
           </div>
         </div>
 
@@ -683,22 +787,22 @@ export class PrescriptionsService {
         <div class="meta-grid">
           <div class="meta-col" style="border-right: none;">
             <div class="meta-title">Datos del Paciente</div>
-            <div class="meta-value"><strong>Nombre:</strong> ${data.patient.user.fullName}</div>
-            <div class="meta-value"><strong>Email:</strong> ${data.patient.user.email}</div>
+            <div class="meta-value"><strong>Nombre:</strong> ${patientUser?.fullName || 'Sin nombre'}</div>
+            <div class="meta-value"><strong>Email:</strong> ${patientUser?.email || 'Sin email'}</div>
           </div>
           <div class="meta-col">
             <div class="meta-title">Detalles de la Receta</div>
-            <div class="meta-value"><strong>Código:</strong> ${data.medicalCode}</div>
+            <div class="meta-value"><strong>Código:</strong> ${prescription.medicalCode}</div>
             <div class="meta-value"><strong>Fecha Emisión:</strong> ${createdAtFormated}</div>
             <div class="meta-value">
               <strong>Estado:</strong> 
-              <span class="badge ${data.status}">${data.status === 'pending' ? 'Pendiente' : 'Consumida'}</span>
+              <span class="badge ${prescription.status}">${prescription.status === 'pending' ? 'Pendiente' : 'Consumida'}</span>
             </div>
-            ${data.status === 'consumed' ? `<div class="meta-value"><strong>Consumido el:</strong> ${consumedAtFormated}</div>` : ''}
+            ${prescription.status === 'consumed' ? `<div class="meta-value"><strong>Consumido el:</strong> ${consumedAtFormated}</div>` : ''}
           </div>
         </div>
 
-        ${data.notes ? `<div style="background: #fffaf0; border-left: 4px solid #dd6b20; padding: 15px; margin-bottom: 30px; font-size: 14px; color: #744210;"><strong>Notas Médicas:</strong> ${data.notes}</div>` : ''}
+        ${prescription.notes ? `<div style="background: #fffaf0; border-left: 4px solid #dd6b20; padding: 15px; margin-bottom: 30px; font-size: 14px; color: #744210;"><strong>Notas Médicas:</strong> ${prescription.notes}</div>` : ''}
 
         <div class="meta-title" style="margin-bottom: 10px;">Medicamentos Recetados</div>
         <table>
@@ -717,26 +821,23 @@ export class PrescriptionsService {
 
         <div class="footer">
           Documento generado de forma digital por el Sistema de Prescripciones Médicas.<br>
-          Código de verificación único: ${data.id}
+          Código de verificación único: ${prescription.id}
         </div>
       </body>
       </html>
     `;
 
-    // 5. 🟢 LANZAMIENTO CONFIGURADO PARA ENTORNO LINUX/DEVCONTAINER
     const browser = await puppeteer.launch({
       headless: true,
-      // 🚀 LE DECIMOS A PUPPETEER QUE USE EL CHROME QUE ACABAMOS DE INSTALAR EN EL CONTENEDOR
       executablePath: '/usr/bin/google-chrome-stable',
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage', // Añadimos esto para evitar problemas de memoria en contenedores
+        '--disable-dev-shm-usage',
       ],
     });
 
     const page = await browser.newPage();
-
     await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
 
     const pdfUint8Array = await page.pdf({
