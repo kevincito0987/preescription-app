@@ -7,10 +7,8 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { CreatePrescriptionItemDto } from './create-prescription-item.dto';
-
-// 🟢 IMPORTAMOS LOS DECORADORES DE SWAGGER
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CreatePrescriptionItemDto } from './create-prescription-item.dto';
 
 export class CreatePrescriptionDto {
   @ApiProperty({
@@ -21,7 +19,7 @@ export class CreatePrescriptionDto {
   })
   @IsNotEmpty({ message: 'El correo electrónico del paciente es obligatorio' })
   @IsEmail({}, { message: 'El formato del correo electrónico no es válido' })
-  patientEmail: string;
+  patientEmail!: string;
 
   @ApiPropertyOptional({
     description:
@@ -35,11 +33,11 @@ export class CreatePrescriptionDto {
   @ApiProperty({
     description:
       'Listado detallado de medicamentos incluidos en la prescripción médica',
-    type: [CreatePrescriptionItemDto], // 👈 🟢 CRÍTICO: Le dice a Swagger que es un arreglo estructurado de medicamentos
+    type: [CreatePrescriptionItemDto],
   })
   @IsNotEmpty({ message: 'La lista de medicamentos no puede estar vacía' })
   @IsArray({ message: 'Los ítems deben venir en formato de arreglo' })
   @ValidateNested({ each: true })
   @Type(() => CreatePrescriptionItemDto)
-  items: CreatePrescriptionItemDto[];
+  items!: CreatePrescriptionItemDto[];
 }

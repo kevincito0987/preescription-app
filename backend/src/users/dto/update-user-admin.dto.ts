@@ -1,31 +1,36 @@
-import { IsOptional, IsString, IsEnum, IsIn } from 'class-validator';
-import { Role } from '@prisma/client';
-
+import { IsOptional, IsString, IsIn } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import type { FieldOutputTypes } from '../../../prisma/contract';
+
+export type UserRole = FieldOutputTypes['public']['User']['role'];
+
+const USER_ROLES = ['admin', 'doctor', 'patient'] as const satisfies readonly UserRole[];
+const USER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED'] as const;
 
 export class UpdateUserAdminDto {
   @ApiProperty({
     description: 'Asigna un nuevo rol al usuario dentro del sistema',
-    enum: Role,
+    enum: USER_ROLES,
     required: false,
-    example: 'doctor', // 👈 🟢 CORRECCIÓN: Usamos el valor en minúscula string o Role.doctor para que coincida con Prisma
+    example: 'doctor',
   })
   @IsOptional()
-  @IsEnum(Role, {
+  @IsString()
+  @IsIn(USER_ROLES, {
     message:
-      'El rol debe ser uno de los siguientes valores: admin, doctor, patient', // Tip: Ajusta el mensaje si tus roles son en minúscula
+      'El rol debe ser uno de los siguientes valores: admin, doctor, patient',
   })
-  role?: Role;
+  role?: UserRole;
 
   @ApiProperty({
     description: 'Estado administrativo de la cuenta del usuario',
-    enum: ['ACTIVE', 'INACTIVE', 'SUSPENDED'],
+    enum: USER_STATUSES,
     required: false,
     example: 'ACTIVE',
   })
   @IsOptional()
   @IsString()
-  @IsIn(['ACTIVE', 'INACTIVE', 'SUSPENDED'], {
+  @IsIn(USER_STATUSES, {
     message: 'El estado debe ser ACTIVE, INACTIVE o SUSPENDED',
   })
   status?: string;

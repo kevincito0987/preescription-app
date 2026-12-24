@@ -1,4 +1,3 @@
-// 🟢 IMPORTAMOS LOS DECORADORES DE SWAGGER
 import { ApiProperty } from '@nestjs/swagger';
 
 export class DoctorResponseDto {
@@ -6,25 +5,25 @@ export class DoctorResponseDto {
     description: 'ID único (UUIDv4) del perfil del doctor',
     example: 'b8f2c3d4-e2f4-4a6b-8c2d-4e2f4a6b8c2d',
   })
-  id: string;
+  id!: string;
 
   @ApiProperty({
     description: 'Especialidad médica del profesional que emite la receta',
     example: 'Medicina General',
   })
-  specialty: string;
+  specialty!: string;
 
   @ApiProperty({
     description: 'Nombre completo del médico',
     example: 'Dr. Alejandro Cárdenas',
   })
-  fullName: string;
+  fullName!: string;
 
   @ApiProperty({
     description: 'Correo electrónico institucional del médico',
     example: 'a.cardenas@clinica.com',
   })
-  email: string;
+  email!: string;
 }
 
 export class MyPrescriptionResponseDto {
@@ -32,20 +31,20 @@ export class MyPrescriptionResponseDto {
     description: 'ID único (UUIDv4) de la prescripción médica',
     example: 'e4f8c2d4-e2f4-4a6b-8c2d-4e2f4a6b8c2d',
   })
-  id: string;
+  id!: string;
 
   @ApiProperty({
     description: 'Código médico único global generado para la receta',
     example: 'MED-837482',
   })
-  medicalCode: string;
+  medicalCode!: string;
 
   @ApiProperty({
     description: 'Estado actual de la receta desde la perspectiva del paciente',
     enum: ['pending', 'consumed', 'expired'],
     example: 'pending',
   })
-  status: string;
+  status!: string;
 
   @ApiProperty({
     description:
@@ -53,19 +52,19 @@ export class MyPrescriptionResponseDto {
     example: 'Tomar abundante líquido y guardar reposo.',
     nullable: true,
   })
-  notes: string | null;
+  notes!: string | null;
 
   @ApiProperty({
     description: 'Fecha y hora en la que el médico emitió la prescripción',
     example: '2026-05-16T12:43:00.000Z',
   })
-  createdAt: Date;
+  createdAt!: Date;
 
   @ApiProperty({
     description: 'Fecha y hora de la última modificación en el sistema',
     example: '2026-05-16T13:00:00.000Z',
   })
-  updatedAt: Date;
+  updatedAt!: Date;
 
   @ApiProperty({
     description:
@@ -73,14 +72,14 @@ export class MyPrescriptionResponseDto {
     example: null,
     nullable: true,
   })
-  consumedAt: Date | null;
+  consumedAt!: Date | null;
 
   @ApiProperty({
     description:
       'Información detallada del médico encargado que formuló la receta',
-    type: DoctorResponseDto, // 👈 Anidamos el DTO del doctor mapeado arriba
+    type: DoctorResponseDto,
   })
-  doctor: DoctorResponseDto;
+  doctor!: DoctorResponseDto;
 
   @ApiProperty({
     description:
@@ -95,5 +94,5 @@ export class MyPrescriptionResponseDto {
       },
     ],
   })
-  items: any[];
+  items!: Record<string, unknown>[];
 }

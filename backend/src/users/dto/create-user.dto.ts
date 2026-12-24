@@ -1,6 +1,4 @@
 import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
-
-// 🟢 IMPORTAMOS EL DECORADOR DE SWAGGER
 import { ApiProperty } from '@nestjs/swagger';
 
 // Clase base con lo que todos comparten
@@ -12,7 +10,7 @@ export class CreateUserBaseDto {
   })
   @IsEmail({}, { message: 'Formato de correo inválido' })
   @IsNotEmpty({ message: 'El correo electrónico es obligatorio' })
-  email: string;
+  email!: string;
 
   @ApiProperty({
     description: 'Contraseña segura de acceso (Mínimo 6 caracteres)',
@@ -21,7 +19,7 @@ export class CreateUserBaseDto {
   })
   @IsString()
   @MinLength(6, { message: 'La clave debe tener al menos 6 caracteres' })
-  password: string;
+  password!: string;
 
   @ApiProperty({
     description: 'Nombre completo del usuario (Nombres y Apellidos)',
@@ -29,5 +27,5 @@ export class CreateUserBaseDto {
   })
   @IsString()
   @IsNotEmpty({ message: 'El nombre completo es obligatorio' })
-  fullName: string;
+  fullName!: string;
 }
