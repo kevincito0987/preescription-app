@@ -1,80 +1,179 @@
 import 'dotenv/config';
-import { PrismaClient } from '../prisma/generated/client';
-import { PrismaPg } from '@prisma/adapter-pg';
-import { Pool } from 'pg';
 import * as bcrypt from 'bcrypt';
+import { Pool } from 'pg';
+import { PrismaService } from './prisma.service';
 
-async function main() {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const adapter = new PrismaPg(pool);
-  const prisma = new PrismaClient({ adapter });
+type PrescriptionStatus = 'pending' | 'consumed';
 
-  console.log('✨ Base de datos vacía. Iniciando seeding...');
+interface PrescriptionItemInput {
+  name: string;
+  dosage: string;
+  quantity: number;
+  instructions: string;
+}
 
-  // --- 2. Crear Usuarios (Usa create en lugar de upsert ya que limpiamos antes) ---
+interface PrescriptionSeedInput {
+  medicalCode: string;
+  status: PrescriptionStatus;
+  notes: string;
+  patientId: string;
+  authorId: string;
+  items: PrescriptionItemInput[];
+}
+
+async function createSeedClient() {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL is not defined');
+  }
+
+  const pool = new Pool({ connectionString: databaseUrl });
+  // Ajusta si tu PrismaService recibe el Pool/configuración o instancia su propia conexión.
+  const prismaService = new PrismaService();
+
+  return { pool, prismaService };
+}
+
+async function resolveDoctorAndPatientProfiles(prismaService: PrismaService) {
+  // 1. Reutiliza si ya existen (evita fallar en re-ejecuciones).
+  const existingDoctor = await findDoctorProfileByEmail(prismaService, 'dr@test.com');
+  const existingPatient = await findPatientProfileByEmail(prismaService, 'patient@test.com');
+
+  if (existingDoctor && existingPatient) {
+    return {
+      doctorProfileId: existingDoctor.id,
+      patientProfileId: existingPatient.id,
+    };
+  }
+
+  // 2. Si la DB está vacía, crea usuarios base con clave unificada dr123.
   const adminPassword = await bcrypt.hash('admin123', 10);
-  await prisma.user.create({
-    data: {
-      email: 'admin@test.com',
-      password: adminPassword,
-      fullName: 'System Admin',
-      role: 'admin',
-    },
+  const drPassword = await bcrypt.hash('dr123', 10);
+  const patientPassword = await bcrypt.hash('patient123', 10);
+
+  await ensureUser(prismaService, {
+    email: 'admin@test.com',
+    password: adminPassword,
+    fullName: 'System Admin',
+    role: 'admin',
   });
 
-  const drPassword = await bcrypt.hash('dr1238', 10);
-  const doctorUser = await prisma.user.create({
-    data: {
+  const doctorProfileId =
+    existingDoctor?.id ??
+    (await ensureDoctorWithUser(prismaService, {
       email: 'dr@test.com',
       password: drPassword,
       fullName: 'Dr. Gregory House',
-      role: 'doctor',
-      doctor: { create: { specialty: 'Diagnóstico Médico' } },
-    },
-    include: { doctor: true },
-  });
+      specialty: 'Diagnóstico Médico',
+    }));
 
-  const patientPassword = await bcrypt.hash('patient123', 10);
-  const patientUser = await prisma.user.create({
-    data: {
+  const patientProfileId =
+    existingPatient?.id ??
+    (await ensurePatientWithUser(prismaService, {
       email: 'patient@test.com',
       password: patientPassword,
       fullName: 'John Doe',
-      role: 'patient',
-      patient: { create: { birthDate: new Date('1990-01-01') } },
-    },
-    include: { patient: true },
-  });
+      birthDate: new Date('1990-01-01'),
+    }));
 
-  // --- 3. Generar Prescripciones ---
-  const statusOptions = ['pending', 'consumed'] as const;
-  for (let i = 1; i <= 8; i++) {
-    await prisma.prescription.create({
-      data: {
+  return { doctorProfileId, patientProfileId };
+}
+
+// Conecta estos 4 helpers al cliente/método real que exponga tu `prisma.service.ts`
+// (no asumo `db.orm.public.*` porque no está pegado aquí).
+async function findDoctorProfileByEmail(
+  _prismaService: PrismaService,
+  _email: string,
+): Promise<{ id: string } | null> {
+  return null;
+}
+
+async function findPatientProfileByEmail(
+  _prismaService: PrismaService,
+  _email: string,
+): Promise<{ id: string } | null> {
+  return null;
+}
+
+async function ensureUser(
+  _prismaService: PrismaService,
+  _input: {
+    email: string;
+    password: string;
+    fullName: string;
+    role: 'admin' | 'doctor' | 'patient';
+  },
+): Promise<void> {
+  throw new Error('Conecta ensureUser con prisma.service.ts');
+}
+
+async function ensureDoctorWithUser(
+  _prismaService: PrismaService,
+  _input: {
+    email: string;
+    password: string;
+    fullName: string;
+    specialty: string;
+  },
+): Promise<string> {
+  throw new Error('Conecta ensureDoctorWithUser con prisma.service.ts');
+}
+
+async function ensurePatientWithUser(
+  _prismaService: PrismaService,
+  _input: {
+    email: string;
+    password: string;
+    fullName: string;
+    birthDate: Date;
+  },
+): Promise<string> {
+  throw new Error('Conecta ensurePatientWithUser con prisma.service.ts');
+}
+
+async function ensurePrescriptionWithItems(
+  _prismaService: PrismaService,
+  _input: PrescriptionSeedInput,
+): Promise<void> {
+  throw new Error('Conecta ensurePrescriptionWithItems con prisma.service.ts');
+}
+
+async function main() {
+  const { pool, prismaService } = await createSeedClient();
+
+  try {
+    console.log('Iniciando seeding (Prisma 8)...');
+
+    const { doctorProfileId, patientProfileId } =
+      await resolveDoctorAndPatientProfiles(prismaService);
+
+    // --- 3. Generar Prescripciones (RX-1001 .. RX-1008) ---
+    const statusOptions: readonly PrescriptionStatus[] = ['pending', 'consumed'];
+    for (let i = 1; i <= 8; i++) {
+      await ensurePrescriptionWithItems(prismaService, {
         medicalCode: `RX-${1000 + i}`,
         status: statusOptions[i % 2],
         notes: `Prescripción de prueba número ${i}`,
-        patientId: patientUser.patient!.id,
-        authorId: doctorUser.doctor!.id,
-        items: {
-          create: [
-            {
-              name: i % 2 === 0 ? 'Paracetamol' : 'Ibuprofeno',
-              dosage: '500mg',
-              quantity: 10,
-              instructions: 'Tomar cada 8 horas',
-            },
-          ],
-        },
-      },
-    });
-  }
+        patientId: patientProfileId,
+        authorId: doctorProfileId,
+        items: [
+          {
+            name: i % 2 === 0 ? 'Paracetamol' : 'Ibuprofeno',
+            dosage: '500mg',
+            quantity: 10,
+            instructions: 'Tomar cada 8 horas',
+          },
+        ],
+      });
+    }
 
-  console.log('🚀 Todo listo. Base de datos reseteada y poblada.');
-  await pool.end();
+    console.log('Todo listo. Base de datos poblada.');
+  } finally {
+    await pool.end();
+  }
 }
 
 main().catch((e) => {
-  console.error('❌ Error en el seeding:', e);
+  console.error('Error en el seeding:', e);
   process.exit(1);
 });

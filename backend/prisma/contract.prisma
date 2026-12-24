@@ -1,28 +1,24 @@
-generator client {
-  provider = "prisma-client"
-  output   = "./generated"
-  previewFeatures = ["driverAdapters"]
-}
-
-datasource db {
-  provider = "postgresql"
+// use prisma-8
+capabilities {
+  +postgres18
+  +postgresDriver
 }
 
 model User {
-  id        String    @id @default(cuid())
+  id        String    @id @onCreate(cuid(2))
   email     String    @unique
   password  String
   role      Role      @default(patient)
   createdAt DateTime  @default(now())
   deletedAt DateTime?
   fullName  String
-  updatedAt DateTime  @updatedAt
+  updatedAt DateTime  @onCreate(now()) @onUpdate(now())
   doctor    Doctor?
   patient   Patient?
 }
 
 model Doctor {
-  id            String         @id @default(cuid())
+  id            String         @id @onCreate(cuid(2))
   userId        String         @unique
   specialty     String?
   user          User           @relation(fields: [userId], references: [id])
@@ -30,7 +26,7 @@ model Doctor {
 }
 
 model Patient {
-  id            String         @id @default(cuid())
+  id            String         @id @onCreate(cuid(2))
   userId        String         @unique
   birthDate     DateTime?
   user          User           @relation(fields: [userId], references: [id])
@@ -38,7 +34,7 @@ model Patient {
 }
 
 model Prescription {
-  id          String             @id @default(cuid())
+  id          String             @id @onCreate(cuid(2))
   status      PrescriptionStatus @default(pending)
   notes       String?
   createdAt   DateTime           @default(now())
@@ -46,7 +42,7 @@ model Prescription {
   patientId   String
   authorId    String
   medicalCode String             @unique
-  updatedAt   DateTime           @updatedAt
+  updatedAt   DateTime           @onCreate(now()) @onUpdate(now())
   author      Doctor             @relation("AuthoredBy", fields: [authorId], references: [id])
   patient     Patient            @relation(fields: [patientId], references: [id])
   items       PrescriptionItem[]
@@ -57,7 +53,7 @@ model Prescription {
 }
 
 model PrescriptionItem {
-  id             String       @id @default(cuid())
+  id             String       @id @onCreate(cuid(2))
   prescriptionId String
   name           String
   dosage         String?

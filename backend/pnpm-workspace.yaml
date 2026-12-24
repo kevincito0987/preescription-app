@@ -4,3 +4,8 @@ allowBuilds:
   bcrypt: false
   esbuild: false
   puppeteer: false
+permissions:
+  '@prisma/orm-postgres':
+    skills: false
+  prisma:
+    skills: false
