@@ -1,6 +1,4 @@
 import { IsString, IsNotEmpty } from 'class-validator';
-
-// 🟢 IMPORTAMOS EL DECORADOR DE SWAGGER
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RefreshTokenDto {
@@ -15,5 +13,5 @@ export class RefreshTokenDto {
   @IsNotEmpty({
     message: 'El refresh token es obligatorio para renovar la sesión',
   })
-  refreshToken: string;
+  refreshToken!: string;
 }

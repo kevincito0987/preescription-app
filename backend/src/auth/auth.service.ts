@@ -4,14 +4,16 @@ import {
   Inject,
   forwardRef,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/users.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterDto } from './dto/register.dto';
-import { Role } from '@prisma/client'; // Importante: Importamos el Enum real de Prisma
+import type { FieldOutputTypes } from '../../prisma/contract';
+
+export type UserRole = FieldOutputTypes['public']['User']['role'];
 
 @Injectable()
 export class AuthService {
@@ -23,9 +25,8 @@ export class AuthService {
   ) {}
 
   async register(registerDto: RegisterDto) {
-    // Forzamos el tipo usando el Enum de Prisma para evitar el error TS2322
-    // Esto asegura que 'patient' sea reconocido como un Role válido
-    return this.usersService.createWithRole(registerDto, Role.patient);
+    const defaultRole: UserRole = 'patient';
+    return this.usersService.createWithRole(registerDto, defaultRole);
   }
 
   async login(loginDto: LoginDto) {
@@ -62,8 +63,9 @@ export class AuthService {
 
   async refresh(refreshTokenDto: RefreshTokenDto) {
     try {
+      const secret = this.configService.get<string>('JWT_SECRET');
       const payload = this.jwtService.verify(refreshTokenDto.refreshToken, {
-        secret: this.configService.get<string>('JWT_SECRET') as string,
+        secret,
       });
 
       const user = await this.usersService.findOne(payload.sub);
@@ -78,17 +80,20 @@ export class AuthService {
         role: String(user.role),
       };
 
+      const accessExpiresIn = (this.configService.get<string>('JWT_ACCESS_TTL') ||
+        '1h') as JwtSignOptions['expiresIn'];
+      const refreshExpiresIn = (this.configService.get<string>('JWT_REFRESH_TTL') ||
+        '7d') as JwtSignOptions['expiresIn'];
+
       return {
         accessToken: this.jwtService.sign(newPayload, {
-          expiresIn: (this.configService.get<string>('JWT_ACCESS_TTL') ||
-            '1h') as any,
+          expiresIn: accessExpiresIn,
         }),
         refreshToken: this.jwtService.sign(newPayload, {
-          expiresIn: (this.configService.get<string>('JWT_REFRESH_TTL') ||
-            '7d') as any,
+          expiresIn: refreshExpiresIn,
         }),
       };
-    } catch (error) {
+    } catch {
       throw new UnauthorizedException('Refresh token inválido o expirado');
     }
   }

@@ -1,16 +1,15 @@
 import { IsString, IsOptional, IsInt, IsNotEmpty, Min } from 'class-validator';
-
-// 🟢 IMPORTAMOS EL DECORADOR DE SWAGGER
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreatePrescriptionItemDto {
   @ApiProperty({
     description:
-      'ID único (UUIDv4) de la prescripción a la que pertenece este medicamento',
+      'ID único (UUIDv4 o cuid2) de la prescripción a la que pertenece este medicamento',
     example: 'a6b8c2d4-e2f4-4a6b-8c2d-4e2f4a6b8c2d',
   })
+  @IsString({ message: 'El ID de la prescripción debe ser texto' })
   @IsNotEmpty({ message: 'El ID de la prescripción es obligatorio' })
-  prescriptionId: string;
+  prescriptionId!: string;
 
   @ApiProperty({
     description: 'Nombre comercial o genérico del medicamento',
@@ -18,7 +17,7 @@ export class CreatePrescriptionItemDto {
   })
   @IsString({ message: 'El nombre del medicamento debe ser texto' })
   @IsNotEmpty({ message: 'El nombre del medicamento es obligatorio' })
-  name: string;
+  name!: string;
 
   @ApiProperty({
     description: 'Dosificación o concentración asignada al paciente',
@@ -47,5 +46,5 @@ export class CreatePrescriptionItemDto {
   })
   @IsString({ message: 'Las instrucciones deben ser texto' })
   @IsNotEmpty({ message: 'Las instrucciones son obligatorias' })
-  instructions: string;
+  instructions!: string;
 }
