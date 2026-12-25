@@ -113,9 +113,7 @@ export class PrescriptionsService {
   }> {
     try {
       const rawResult = (await this.prisma.query(plan)) as
-        | CtePageResult<PrescriptionHydrated>
-        | PrescriptionHydrated[]
-        | null;
+        CtePageResult<PrescriptionHydrated> | PrescriptionHydrated[] | null;
 
       if (Array.isArray(rawResult)) {
         return {
@@ -166,9 +164,9 @@ export class PrescriptionsService {
     const limit = Number(filters.limit ?? 10);
     const offset = (page - 1) * limit;
 
-    const patient = (await this.prisma.orm.Patient.where({ userId }).first()) as
-      | PatientRecord
-      | null;
+    const patient = (await this.prisma.orm.Patient.where({
+      userId,
+    }).first()) as PatientRecord | null;
 
     const fallbackRows = patient
       ? this.asHydratedList(
@@ -206,7 +204,7 @@ export class PrescriptionsService {
         createdAt: new Date(p.createdAt),
         updatedAt: new Date(p.updatedAt),
         consumedAt: p.consumedAt ? new Date(p.consumedAt) : null,
-        items: (p.items ?? []) as Record<string, unknown>[],
+        items: p.items ?? [],
         doctor: {
           id: String(doctorData?.id ?? ''),
           specialty: doctorData?.specialty || 'No especificada',
@@ -228,9 +226,9 @@ export class PrescriptionsService {
     const limit = Number(filters.limit ?? 10);
     const offset = (page - 1) * limit;
 
-    const doctor = (await this.prisma.orm.Doctor.where({ userId }).first()) as
-      | DoctorRecord
-      | null;
+    const doctor = (await this.prisma.orm.Doctor.where({
+      userId,
+    }).first()) as DoctorRecord | null;
 
     const fallbackRows = doctor
       ? this.asHydratedList(
@@ -268,7 +266,7 @@ export class PrescriptionsService {
         createdAt: new Date(p.createdAt),
         updatedAt: new Date(p.updatedAt),
         consumedAt: p.consumedAt ? new Date(p.consumedAt) : null,
-        items: (p.items ?? []) as Record<string, unknown>[],
+        items: p.items ?? [],
         patient: {
           id: String(patientData?.id ?? ''),
           birthDate: patientData?.birthDate
@@ -666,7 +664,8 @@ export class PrescriptionsService {
       message: 'Prescripción médica marcada como consumida con éxito.',
       data: {
         id: String(updatedPrescription?.id ?? prescription.id),
-        medicalCode: updatedPrescription?.medicalCode ?? prescription.medicalCode,
+        medicalCode:
+          updatedPrescription?.medicalCode ?? prescription.medicalCode,
         status: updatedPrescription?.status ?? 'consumed',
         consumedAt: updatedPrescription?.consumedAt ?? consumedAt,
       },

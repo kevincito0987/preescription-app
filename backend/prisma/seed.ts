@@ -20,7 +20,7 @@ interface PrescriptionSeedInput {
   items: PrescriptionItemInput[];
 }
 
-async function createSeedClient(): Promise<PrismaService> {
+function createSeedClient(): PrismaService {
   const databaseUrl = process.env['DATABASE_URL'];
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is not defined');
@@ -31,8 +31,14 @@ async function createSeedClient(): Promise<PrismaService> {
 
 async function resolveDoctorAndPatientProfiles(prismaService: PrismaService) {
   // 1. Reutiliza si ya existen (evita fallar en re-ejecuciones).
-  const existingDoctor = await findDoctorProfileByEmail(prismaService, 'dr@test.com');
-  const existingPatient = await findPatientProfileByEmail(prismaService, 'patient@test.com');
+  const existingDoctor = await findDoctorProfileByEmail(
+    prismaService,
+    'dr@test.com',
+  );
+  const existingPatient = await findPatientProfileByEmail(
+    prismaService,
+    'patient@test.com',
+  );
 
   if (existingDoctor && existingPatient) {
     return {
@@ -81,7 +87,9 @@ async function findDoctorProfileByEmail(
   const user = await prismaService.orm.User.where({ email }).first();
   if (!user || typeof user.id !== 'string') return null;
 
-  const doctor = await prismaService.orm.Doctor.where({ userId: user.id }).first();
+  const doctor = await prismaService.orm.Doctor.where({
+    userId: user.id,
+  }).first();
   if (!doctor || typeof doctor.id !== 'string') return null;
 
   return { id: doctor.id };
@@ -94,7 +102,9 @@ async function findPatientProfileByEmail(
   const user = await prismaService.orm.User.where({ email }).first();
   if (!user || typeof user.id !== 'string') return null;
 
-  const patient = await prismaService.orm.Patient.where({ userId: user.id }).first();
+  const patient = await prismaService.orm.Patient.where({
+    userId: user.id,
+  }).first();
   if (!patient || typeof patient.id !== 'string') return null;
 
   return { id: patient.id };
@@ -109,7 +119,9 @@ async function ensureUser(
     role: 'admin' | 'doctor' | 'patient';
   },
 ): Promise<string> {
-  const existing = await prismaService.orm.User.where({ email: input.email }).first();
+  const existing = await prismaService.orm.User.where({
+    email: input.email,
+  }).first();
   if (existing && typeof existing.id === 'string') {
     return existing.id;
   }
@@ -122,7 +134,9 @@ async function ensureUser(
   });
 
   if (typeof created.id !== 'string') {
-    throw new Error(`No se pudo obtener el id del usuario creado: ${input.email}`);
+    throw new Error(
+      `No se pudo obtener el id del usuario creado: ${input.email}`,
+    );
   }
 
   return created.id;
@@ -144,7 +158,9 @@ async function ensureDoctorWithUser(
     role: 'doctor',
   });
 
-  const existingDoctor = await prismaService.orm.Doctor.where({ userId }).first();
+  const existingDoctor = await prismaService.orm.Doctor.where({
+    userId,
+  }).first();
   if (existingDoctor && typeof existingDoctor.id === 'string') {
     return existingDoctor.id;
   }
@@ -177,7 +193,9 @@ async function ensurePatientWithUser(
     role: 'patient',
   });
 
-  const existingPatient = await prismaService.orm.Patient.where({ userId }).first();
+  const existingPatient = await prismaService.orm.Patient.where({
+    userId,
+  }).first();
   if (existingPatient && typeof existingPatient.id === 'string') {
     return existingPatient.id;
   }
@@ -188,7 +206,9 @@ async function ensurePatientWithUser(
   });
 
   if (typeof createdPatient.id !== 'string') {
-    throw new Error(`No se pudo obtener el id del paciente para: ${input.email}`);
+    throw new Error(
+      `No se pudo obtener el id del paciente para: ${input.email}`,
+    );
   }
 
   return createdPatient.id;
@@ -215,7 +235,9 @@ async function ensurePrescriptionWithItems(
   });
 
   if (typeof createdPrescription.id !== 'string') {
-    throw new Error(`No se pudo obtener el id de la prescripción: ${input.medicalCode}`);
+    throw new Error(
+      `No se pudo obtener el id de la prescripción: ${input.medicalCode}`,
+    );
   }
 
   const prescriptionId = createdPrescription.id;
@@ -232,7 +254,7 @@ async function ensurePrescriptionWithItems(
 }
 
 async function main() {
-  const prismaService = await createSeedClient();
+  const prismaService = createSeedClient();
 
   try {
     console.log('Iniciando seeding (Prisma 8)...');
@@ -241,7 +263,10 @@ async function main() {
       await resolveDoctorAndPatientProfiles(prismaService);
 
     // --- 3. Generar Prescripciones (RX-1001 .. RX-1008) ---
-    const statusOptions: readonly PrescriptionStatus[] = ['pending', 'consumed'];
+    const statusOptions: readonly PrescriptionStatus[] = [
+      'pending',
+      'consumed',
+    ];
     for (let i = 1; i <= 8; i++) {
       await ensurePrescriptionWithItems(prismaService, {
         medicalCode: `RX-${1000 + i}`,

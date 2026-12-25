@@ -41,8 +41,9 @@ export class UsersService {
   ) {}
 
   private sanitizeUser(user: UserRecord): PublicUser {
-    const { password: _password, ...result } = user;
-    return result;
+    const result = { ...user } as Record<string, unknown>;
+    delete result['password'];
+    return result as unknown as PublicUser;
   }
 
   private buildUsersCtePagePlan(params: {
@@ -76,9 +77,7 @@ export class UsersService {
 
     try {
       const cteResult = (await this.prisma.query(ctePlan)) as
-        | UsersCtePageResult
-        | PublicUser[]
-        | null;
+        UsersCtePageResult | PublicUser[] | null;
 
       if (Array.isArray(cteResult)) {
         return {
@@ -110,7 +109,9 @@ export class UsersService {
       // Fallback seguro si el runtime aún no resuelve planes CTE custom.
     }
 
-    const allUsers = (await this.prisma.orm.User.where({}).all()) as UserRecord[];
+    const allUsers = (await this.prisma.orm.User.where(
+      {},
+    ).all()) as UserRecord[];
     const filtered = allUsers
       .filter((u) => u.deletedAt === null || u.deletedAt === undefined)
       .filter((u) => (normalizedRole ? u.role === normalizedRole : true))
@@ -141,9 +142,9 @@ export class UsersService {
   }
 
   async findOne(id: string): Promise<PublicUser> {
-    const user = (await this.prisma.orm.User.where({ id }).first()) as
-      | UserRecord
-      | null;
+    const user = (await this.prisma.orm.User.where({
+      id,
+    }).first()) as UserRecord | null;
 
     if (!user || user.deletedAt) {
       throw new NotFoundException('Usuario no encontrado');
@@ -156,9 +157,9 @@ export class UsersService {
     idToFind: string,
     currentUser: { id: string; role: string },
   ): Promise<PublicUser> {
-    const user = (await this.prisma.orm.User.where({ id: idToFind }).first()) as
-      | UserRecord
-      | null;
+    const user = (await this.prisma.orm.User.where({
+      id: idToFind,
+    }).first()) as UserRecord | null;
 
     if (!user || user.deletedAt) {
       throw new NotFoundException('Usuario no encontrado');
@@ -177,9 +178,9 @@ export class UsersService {
   }
 
   async findOneByEmail(email: string): Promise<UserRecord | null> {
-    const user = (await this.prisma.orm.User.where({ email }).first()) as
-      | UserRecord
-      | null;
+    const user = (await this.prisma.orm.User.where({
+      email,
+    }).first()) as UserRecord | null;
 
     if (!user || user.deletedAt) {
       return null;
@@ -190,7 +191,7 @@ export class UsersService {
 
   async createWithRole(
     dto: CreateUserBaseDto,
-    role: UserRole | string,
+    role: UserRole,
   ): Promise<PublicUser> {
     const userExists = (await this.prisma.orm.User.where({
       email: dto.email,
@@ -200,23 +201,22 @@ export class UsersService {
       throw new ConflictException('El correo ya existe');
     }
 
-    const resolvedRole: UserRole = this.isValidRole(role) ? role : 'patient';
     const hashedPassword = await bcrypt.hash(dto.password, 10);
 
     const created = (await this.prisma.orm.User.create({
       email: dto.email,
       password: hashedPassword,
       fullName: dto.fullName,
-      role: resolvedRole,
+      role,
     })) as UserRecord;
 
     return this.sanitizeUser(created);
   }
 
   async update(id: string, updateUserDto: UpdateUserDto): Promise<PublicUser> {
-    const user = (await this.prisma.orm.User.where({ id }).first()) as
-      | UserRecord
-      | null;
+    const user = (await this.prisma.orm.User.where({
+      id,
+    }).first()) as UserRecord | null;
 
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');
@@ -226,9 +226,7 @@ export class UsersService {
     if (typeof payload.password === 'string' && payload.password.length > 0) {
       payload.password = await bcrypt.hash(payload.password, 10);
     }
-    if (typeof payload.role === 'string' && this.isValidRole(payload.role)) {
-      payload.role = payload.role;
-    } else {
+    if (typeof payload.role !== 'string' || !this.isValidRole(payload.role)) {
       delete payload.role;
     }
 
@@ -243,12 +241,13 @@ export class UsersService {
     return this.sanitizeUser(updated);
   }
 
-  async updateMe(id: string, updateUserDto: UpdateUserDto): Promise<PublicUser> {
-    const { role: _ignoredRole, ...dataToUpdate } = updateUserDto as UpdateUserDto & {
-      role?: unknown;
-    };
+  async updateMe(
+    id: string,
+    updateUserDto: UpdateUserDto,
+  ): Promise<PublicUser> {
+    const payload: Record<string, unknown> = { ...updateUserDto };
+    delete payload['role'];
 
-    const payload: Record<string, unknown> = { ...dataToUpdate };
     if (typeof payload.password === 'string' && payload.password.length > 0) {
       payload.password = await bcrypt.hash(payload.password, 10);
     }
@@ -265,9 +264,9 @@ export class UsersService {
   }
 
   async remove(id: string): Promise<PublicUser> {
-    const user = (await this.prisma.orm.User.where({ id }).first()) as
-      | UserRecord
-      | null;
+    const user = (await this.prisma.orm.User.where({
+      id,
+    }).first()) as UserRecord | null;
 
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');

@@ -9,11 +9,13 @@ import {
   Res,
   Query,
   Param,
-  Request,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request as ExpressRequest, Response } from 'express';
 import { PrescriptionsService } from './prescriptions.service';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import {
+  JwtAuthGuard,
+  type AuthenticatedRequestUser,
+} from '../auth/guards/jwt-auth.guard';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { GetMyPrescriptionsFilterDto } from './dto/get-my-prescriptions-filter.dto';
 import { CreatePrescriptionDto } from './dto/create-prescription.dto';
@@ -26,6 +28,10 @@ import {
   ApiBearerAuth,
   ApiParam,
 } from '@nestjs/swagger';
+
+interface RequestWithUser extends ExpressRequest {
+  user: AuthenticatedRequestUser;
+}
 
 @ApiTags('Prescriptions (Gestión de Recetas Médicas)') // 🏷️ Agrupa todas las recetas en su propia sección principal
 @ApiBearerAuth('JWT-auth') // 🔒 Candado global: Todas las rutas de este controlador requieren autenticación
@@ -54,7 +60,7 @@ export class PrescriptionsController {
       'Demasiadas peticiones. Bloqueado temporalmente por límite de tasa.',
   })
   async getMyPrescriptions(
-    @Req() req: any,
+    @Req() req: RequestWithUser,
     @Query() filters: GetMyPrescriptionsFilterDto,
   ) {
     const userId = req.user.id;
@@ -73,7 +79,7 @@ export class PrescriptionsController {
     description: 'Historial de recetas devuelto con éxito.',
   })
   async getDoctorPrescriptions(
-    @Req() req: any,
+    @Req() req: RequestWithUser,
     @Query() filters: GetMyPrescriptionsFilterDto,
   ) {
     const userId = req.user.id;
@@ -181,7 +187,7 @@ export class PrescriptionsController {
   })
   async create(
     @Body() createPrescriptionDto: CreatePrescriptionDto,
-    @Request() req,
+    @Req() req: RequestWithUser,
   ) {
     const doctorUserId = req.user.id;
     return this.prescriptionsService.createPrescription(
@@ -205,7 +211,7 @@ export class PrescriptionsController {
     status: 200,
     description: 'Receta actualizada como consumida.',
   })
-  async consume(@Param('id') id: string, @Request() req) {
+  async consume(@Param('id') id: string, @Req() req: RequestWithUser) {
     const patientUserId = req.user.id;
     return this.prescriptionsService.consumePrescription(id, patientUserId);
   }

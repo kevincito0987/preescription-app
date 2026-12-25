@@ -15,6 +15,12 @@ import type { FieldOutputTypes } from '../../prisma/contract';
 
 export type UserRole = FieldOutputTypes['public']['User']['role'];
 
+interface JwtTokenPayload {
+  sub: string;
+  email: string;
+  role: string;
+}
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -45,7 +51,7 @@ export class AuthService {
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
-    const payload = {
+    const payload: JwtTokenPayload = {
       sub: user.id,
       email: user.email,
       role: String(user.role),
@@ -64,9 +70,14 @@ export class AuthService {
   async refresh(refreshTokenDto: RefreshTokenDto) {
     try {
       const secret = this.configService.get<string>('JWT_SECRET');
-      const payload = this.jwtService.verify(refreshTokenDto.refreshToken, {
-        secret,
-      });
+      const payload = this.jwtService.verify<JwtTokenPayload>(
+        refreshTokenDto.refreshToken,
+        { secret },
+      );
+
+      if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
+        throw new UnauthorizedException('Refresh token inválido o expirado');
+      }
 
       const user = await this.usersService.findOne(payload.sub);
 
@@ -74,16 +85,18 @@ export class AuthService {
         throw new UnauthorizedException('Usuario no encontrado');
       }
 
-      const newPayload = {
+      const newPayload: JwtTokenPayload = {
         sub: user.id,
         email: user.email,
         role: String(user.role),
       };
 
-      const accessExpiresIn = (this.configService.get<string>('JWT_ACCESS_TTL') ||
-        '1h') as JwtSignOptions['expiresIn'];
-      const refreshExpiresIn = (this.configService.get<string>('JWT_REFRESH_TTL') ||
-        '7d') as JwtSignOptions['expiresIn'];
+      const accessExpiresIn = (this.configService.get<string>(
+        'JWT_ACCESS_TTL',
+      ) || '1h') as JwtSignOptions['expiresIn'];
+      const refreshExpiresIn = (this.configService.get<string>(
+        'JWT_REFRESH_TTL',
+      ) || '7d') as JwtSignOptions['expiresIn'];
 
       return {
         accessToken: this.jwtService.sign(newPayload, {

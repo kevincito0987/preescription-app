@@ -4,7 +4,11 @@ import type { FieldOutputTypes } from '../../../prisma/contract';
 
 export type UserRole = FieldOutputTypes['public']['User']['role'];
 
-const USER_ROLES = ['admin', 'doctor', 'patient'] as const satisfies readonly UserRole[];
+const USER_ROLES = [
+  'admin',
+  'doctor',
+  'patient',
+] as const satisfies readonly UserRole[];
 const USER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED'] as const;
 
 export class UpdateUserAdminDto {

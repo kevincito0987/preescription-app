@@ -1,14 +1,21 @@
-import {
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
+
+export type UserRole = 'admin' | 'doctor' | 'patient';
+
+export interface AuthenticatedRequestUser {
+  id: string;
+  email: string;
+  role: UserRole;
+}
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
-  handleRequest(err: any, user: any, info: any) {
-    // Si hay un error, el usuario no existe o el token expiró/es inválido
+  override handleRequest<TUser = AuthenticatedRequestUser>(
+    err: unknown,
+    user: TUser | false | null,
+    _info: unknown,
+  ): TUser {
     if (err || !user) {
       throw new UnauthorizedException({
         statusCode: 401,
@@ -19,6 +26,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
         timestamp: new Date().toISOString(),
       });
     }
+
     return user;
   }
 }

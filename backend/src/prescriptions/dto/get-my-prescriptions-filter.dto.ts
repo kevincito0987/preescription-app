@@ -5,7 +5,8 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class GetMyPrescriptionsFilterDto {
   @ApiPropertyOptional({
-    description: 'Número de página para la segmentación y paginación de los resultados.',
+    description:
+      'Número de página para la segmentación y paginación de los resultados.',
     example: 1,
     default: 1,
   })
@@ -21,7 +22,8 @@ export class GetMyPrescriptionsFilterDto {
   limit?: number;
 
   @ApiPropertyOptional({
-    description: 'Permite filtrar las recetas ingresando el nombre (parcial o completo) del médico que las emitió.',
+    description:
+      'Permite filtrar las recetas ingresando el nombre (parcial o completo) del médico que las emitió.',
     example: 'Dr. Carlos Perez',
   })
   @IsOptional()
@@ -39,7 +41,8 @@ export class GetMyPrescriptionsFilterDto {
   status?: string;
 
   @ApiPropertyOptional({
-    description: 'Fecha inicial del rango de búsqueda para auditar la creación de recetas. Formato ISO estándar (AAAA-MM-DD).',
+    description:
+      'Fecha inicial del rango de búsqueda para auditar la creación de recetas. Formato ISO estándar (AAAA-MM-DD).',
     example: '2026-01-01',
     format: 'date',
   })
@@ -48,7 +51,8 @@ export class GetMyPrescriptionsFilterDto {
   startDate?: string;
 
   @ApiPropertyOptional({
-    description: 'Fecha límite final del rango de búsqueda para auditar la creación de recetas. Formato ISO estándar (AAAA-MM-DD).',
+    description:
+      'Fecha límite final del rango de búsqueda para auditar la creación de recetas. Formato ISO estándar (AAAA-MM-DD).',
     example: '2026-05-16',
     format: 'date',
   })

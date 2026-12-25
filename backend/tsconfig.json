@@ -22,7 +22,19 @@
     "noFallthroughCasesInSwitch": false,
     "resolveJsonModule": true,
     "types": [
-      "node"
+      "node",
+      "jest"
     ]
-  }
+  },
+  "include": [
+    "src/**/*",
+    "test/**/*",
+    "prisma/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "migrations",
+    "prisma/migrations"
+  ]
 }

@@ -130,7 +130,9 @@ export class PrescriptionItemsService {
       throw new NotFoundException(`No se encontró el ítem con: ${identifier}`);
     }
 
-    return this.prisma.orm.PrescriptionItem.where({ id: target.id }).updateFirst({
+    return this.prisma.orm.PrescriptionItem.where({
+      id: target.id,
+    }).updateFirst({
       ...(dto.prescriptionId !== undefined
         ? { prescriptionId: dto.prescriptionId }
         : {}),
