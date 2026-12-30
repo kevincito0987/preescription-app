@@ -826,9 +826,10 @@ export class PrescriptionsService {
       </html>
     `;
 
+    const executablePath = process.env['PUPPETEER_EXECUTABLE_PATH'];
     const browser = await puppeteer.launch({
       headless: true,
-      executablePath: '/usr/bin/google-chrome-stable',
+      ...(executablePath ? { executablePath } : {}),
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
@@ -836,17 +837,19 @@ export class PrescriptionsService {
       ],
     });
 
-    const page = await browser.newPage();
-    await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(htmlContent, { waitUntil: 'domcontentloaded' });
 
-    const pdfUint8Array = await page.pdf({
-      format: 'A4',
-      printBackground: true,
-      margin: { top: '20px', bottom: '20px', left: '20px', right: '20px' },
-    });
+      const pdfUint8Array = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        margin: { top: '20px', bottom: '20px', left: '20px', right: '20px' },
+      });
 
-    await browser.close();
-
-    return Buffer.from(pdfUint8Array);
+      return Buffer.from(pdfUint8Array);
+    } finally {
+      await browser.close().catch(() => undefined);
+    }
   }
 }

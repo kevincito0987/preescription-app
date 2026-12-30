@@ -30,6 +30,23 @@ export class AuthService {
     private readonly configService: ConfigService,
   ) {}
 
+  private getJwtSecrets(): { accessSecret: string; refreshSecret: string } {
+    const accessSecret =
+      this.configService.get<string>('JWT_ACCESS_SECRET') ??
+      this.configService.get<string>('JWT_SECRET');
+
+    const refreshSecret =
+      this.configService.get<string>('JWT_REFRESH_SECRET') ?? accessSecret;
+
+    if (!accessSecret || !refreshSecret) {
+      throw new Error(
+        'JWT_ACCESS_SECRET / JWT_REFRESH_SECRET (o JWT_SECRET) no están definidos',
+      );
+    }
+
+    return { accessSecret, refreshSecret };
+  }
+
   async register(registerDto: RegisterDto) {
     const defaultRole: UserRole = 'patient';
     return this.usersService.createWithRole(registerDto, defaultRole);
@@ -51,6 +68,13 @@ export class AuthService {
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
+    const { accessSecret, refreshSecret } = this.getJwtSecrets();
+    const accessExpiresIn = (this.configService.get<string>('JWT_ACCESS_TTL') ||
+      '1h') as JwtSignOptions['expiresIn'];
+    const refreshExpiresIn = (this.configService.get<string>(
+      'JWT_REFRESH_TTL',
+    ) || '7d') as JwtSignOptions['expiresIn'];
+
     const payload: JwtTokenPayload = {
       sub: user.id,
       email: user.email,
@@ -59,20 +83,23 @@ export class AuthService {
 
     return {
       accessToken: this.jwtService.sign(payload, {
-        expiresIn: '1h',
+        secret: accessSecret,
+        expiresIn: accessExpiresIn,
       }),
       refreshToken: this.jwtService.sign(payload, {
-        expiresIn: '7d',
+        secret: refreshSecret,
+        expiresIn: refreshExpiresIn,
       }),
     };
   }
 
   async refresh(refreshTokenDto: RefreshTokenDto) {
     try {
-      const secret = this.configService.get<string>('JWT_SECRET');
+      const { accessSecret, refreshSecret } = this.getJwtSecrets();
+
       const payload = this.jwtService.verify<JwtTokenPayload>(
         refreshTokenDto.refreshToken,
-        { secret },
+        { secret: refreshSecret },
       );
 
       if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
@@ -100,9 +127,11 @@ export class AuthService {
 
       return {
         accessToken: this.jwtService.sign(newPayload, {
+          secret: accessSecret,
           expiresIn: accessExpiresIn,
         }),
         refreshToken: this.jwtService.sign(newPayload, {
+          secret: refreshSecret,
           expiresIn: refreshExpiresIn,
         }),
       };

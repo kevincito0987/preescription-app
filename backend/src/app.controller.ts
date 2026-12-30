@@ -1,10 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
-import { AppService } from './app.service';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AppService, type ApiStatusResponse } from './app.service';
 
-// 🟢 NUEVOS IMPORTS DE SWAGGER
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-
-@ApiTags('General (Estado de la API)') // 🏷️ Agrupa este endpoint raíz en una sección limpia
+@ApiTags('General (Estado de la API)')
 @Controller()
 export class AppController {
   constructor(private readonly appService: AppService) {}
@@ -13,15 +11,25 @@ export class AppController {
   @ApiOperation({
     summary: 'Verificar estado del servidor (Health Check)',
     description:
-      'Endpoint raíz público para comprobar de manera rápida que el backend está encendido y respondiendo peticiones.',
+      'Endpoint raíz público para comprobar el estado operativo, entorno, tiempo activo y ruta de documentación del API.',
   })
-  @ApiResponse({
-    status: 200,
-    description:
-      'El servidor está operando correctamente. Retorna un mensaje de bienvenida.',
-    type: String, // Especificamos que la respuesta es un texto plano
+  @ApiOkResponse({
+    description: 'El servidor está operando correctamente.',
+    schema: {
+      example: {
+        service: 'Prescription App API',
+        description:
+          'Sistema para la Gestión, Auditoría e Historial de Prescripciones Médicas',
+        status: 'ok',
+        version: '1.0.0',
+        environment: 'development',
+        uptimeSeconds: 124,
+        timestamp: '2026-12-30T00:20:00.000Z',
+        docsUrl: '/api/docs',
+      },
+    },
   })
-  getHello(): string {
-    return this.appService.getHello();
+  getStatus(): ApiStatusResponse {
+    return this.appService.getStatus();
   }
 }

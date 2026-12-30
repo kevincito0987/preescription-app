@@ -8,6 +8,11 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  // Prefijo global /api manteniendo el health check en / y Swagger en /api/docs
+  app.setGlobalPrefix('api', {
+    exclude: ['/', 'api/docs'],
+  });
+
   // Requerimiento de image_775580.png: Validación global
   app.useGlobalPipes(
     new ValidationPipe({
